@@ -1,119 +1,158 @@
 # BatteryMonitor
 
-Windows 外设电量常驻监视器 —— 纯 Node.js 实现，支持多品牌无线外设的实时电量查询、托盘常驻、低电量提醒与历史曲线。
+Windows 外设电量常驻监视器 —— **Rust 原生实现（2.0）**。支持多品牌 2.4G 无线鼠标 / 键盘 / 耳机的实时电量查询、托盘常驻、悬浮卡片、低电量提醒与历史走势，全程无网页、无浏览器、无运行时依赖。
 
-当前实测支持的设备：
+> 1.0 的 Node.js 版本仍保留在历史标签（`v1.0.x`）中；当前 `main` 分支为 2.0 Rust 重写版，升级安装会自动迁移 1.0 的配置与电量历史。
 
-| 设备 | 连接 | 状态 | 协议方案 |
+## 已支持的设备
+
+| 设备 | 类型 | 连接 | 协议方案 |
 |---|---|---|---|
-| MCHOSE 迈从 A7 Pro（鼠标） | 2.4G | ✅ 已真机验证 | Realtek 方案，feature 0x11 + 取反编码 |
-| AULA 狼蛛 F87（键盘） | 2.4G | ✅ 已真机验证 | Compx 方案，report 0x13 推送帧 |
-| ATK X1 V2 / X1 Pro / F1 / A9 / VXE R1（鼠标） | 2.4G | ✅ 已真机验证（X1 V2 / Nordic 52840） | Output Report 0x08（Nordic 54L15 64B / 52840 17B 双变体） |
+| 迈从 MCHOSE A7 Pro | 鼠标 | 2.4G | Realtek，feature `0x11` + 取反编码（VID `0x5253` / `0x3837`） |
+| 狼蛛 AULA F87 | 键盘 | 2.4G | Compx，report `0x13` 推送帧（VID `0x3554` & PID `0xFA09`） |
+| ATK X1 V2 / X1 Pro / F1 / A9、VXE R1 系列 | 鼠标 | 2.4G | Nordic 双变体：`54L15`（64B，usagePage `0xFF05`）/ `52840`（17B，usagePage `0xFF02`） |
 
 ## 功能
 
-- **托盘图标显示最低电量设备**：图标只画"电量最低的那台"的大号数字（绿=正常 / 红=低于阈值 / 蓝=充电中 / 灰=离线），一眼看到最该充电的设备；16px/32px 双尺寸，任务栏下清晰不糊
-- **左键弹出电量卡片**：点托盘图标弹出圆角卡片——每台设备的名称、状态、进度条与百分比，驻留 30 秒；低电量行红色高亮；点卡片打开详情页，点卡片外任意位置立即收起
-- **本地状态页**（`http://127.0.0.1:8787`）：每设备独立卡片、电量环、按真实时间轴的历史曲线；**鼠标悬停曲线**可查看任意数据点的时间和电量
-- **历史记录管理**：历史保留天数可设（1~365 天，默认 30），超期自动清理；也可在页面一键手动清空
-- **低电量提醒**：阈值 1~99 自由设置，低于阈值弹 Windows 通知；**充电中绝不打扰**（充电冷却 + 连续 3 轮确认，杜绝充电位丢位误报）；**开始充电时自动顶掉通知中心里的旧"电量低"提醒**（同标签通知替换），不会有滞留的过期通知
-- **多设备并行查询**：每台设备独立协议引擎，插上自动识别，拔掉自动消失
-- **右键菜单**：实时读数、开机自启开关、打开状态页、立即刷新
-- **自适应轮询**：设备齐全时 60s 慢轮询，有设备离线时 12s 快速探测，上线即识别
-- **每设备校准**：读数与设备显示有偏差时可在页面单独微调
-- **极低占用**：无 Electron，Node 单进程（卡片跑在同一进程内，零新进程；实测空闲 CPU ≈ 0.4%，内存 ~67MB）
+- **托盘图标显示最低电量设备**：图标直接绘制百分比数字，绿 / 橙 / 红分级（低于阈值红色），一眼看到最该充电的设备。
+- **左键弹出电量卡片**：点击托盘图标展开 / 收回圆角悬浮卡片；每台设备显示名称、状态、百分比与进度条；驻留 30 秒，点卡片外收起，点卡片打开主窗口。
+- **原生主窗口**：每设备独立卡片（电量环、状态标签、类型与连接模式、走势图）；设置区可调低电提醒阈值、历史保留天数（1~365 天）、清理历史记录、打开程序目录；底部状态栏显示上次更新时间与各设备当前电量。
+- **走势图悬停**：鼠标悬停曲线显示任意数据点的日期时间与电量。
+- **低电量提醒**：低于阈值弹出 Windows 原生通知（WinRT Toast）；充电中不提醒，带充电冷却与连续 3 轮确认，避免误报。
+- **自适应轮询**：设备齐全时 60 秒慢轮询；有设备离线 / 休眠 / 未连接时 12 秒快速探测，上线即识别。
+- **历史记录**：电量历史以 JSONL 持久化在程序目录 `data\history.jsonl`，超期自动清理。
+- **开机自启**：托盘右键菜单可开关，写入当前用户注册表 `Run` 项。
+- **单二进制四角色**：同一 exe 按文件名 / 运行位置 / 参数判定为安装向导、卸载向导或守护进程；安装包即主程序副本。
+- **无控制台闪窗**：GUI 子系统，后台子进程统一 `CREATE_NO_WINDOW`。
+- **完全离线**：不联网、不依赖 WebView2 / Node / .NET 运行时。
 
-![悬停电量卡片](docs/hover-card.png)
+## 下载与安装
 
-## 安装
+到 [Releases](https://github.com/Orrick-oss/BatteryMonitor/releases) 下载 `BatteryMonitor-Setup-2.0.0.exe` 并双击运行：
 
-到 [Releases](https://github.com/Orrick-oss/BatteryMonitor/releases) 下载安装包 `BatteryMonitor-Setup-x.y.z.exe`，双击运行：
+1. 选择安装目录（默认 `%LOCALAPPDATA%\Programs\BatteryMonitor`，只装当前用户，无需管理员权限，也可装到其他磁盘）。
+2. 勾选是否创建桌面快捷方式、是否开机自动启动。
+3. 点击「安装」，完成后程序自动在后台运行，托盘出现电量图标。
 
-1. 选择安装位置（默认 `%LOCALAPPDATA%\Programs\BatteryMonitor`，只装当前用户，无需管理员权限；也可以装到其他磁盘）
-2. 勾选是否创建桌面快捷方式、是否开机自动启动
-3. 点「安装」，完成后程序自动在后台运行，托盘区出现电量图标
-
-安装后的程序目录：
+安装目录结构：
 
 ```
 BatteryMonitor\
-  BatteryMonitor.exe   主程序
-  Uninstall.exe        卸载程序
+  BatteryMonitor.exe   主程序（安装目录内即守护进程）
+  Uninstall.exe        卸载程序（同一 exe 的硬链接副本）
+  battery.ico          程序图标
   install.json         安装信息（版本、安装时间）
-  app\                 程序本体：协议引擎、状态页、依赖
-  app\config.json      用户配置（阈值、校准偏移、历史保留天数、端口）
-  app\data\            电量历史与运行日志
+  config.json          用户配置（阈值、历史天数、轮询间隔）
+  data\                电量历史、运行日志、动态托盘图标缓存
 ```
 
-托盘图标显示电量最低设备的百分比；**左键**点图标弹出电量卡片（驻留 30 秒，点卡片外立即收起，点卡片打开详情页）；**右键**菜单可切换开机自启、打开程序目录、立即刷新。Win11 首次启动时图标可能落在 `^` 溢出区，程序会自动把它提升为常显。
+托盘图标 **左键** 弹出 / 收回电量卡片；**右键** 菜单：开机自启开关、立即刷新、打开程序目录、退出。
 
-升级新版本：直接运行新版安装包覆盖安装，配置与电量历史会保留。
+## 从 1.0 升级
+
+直接运行 2.0 安装包覆盖安装即可。安装器会优先读取已有 2.0 数据（不覆盖），否则从以下位置迁移 1.0 配置与历史：
+
+- `<安装目录>\app\`
+- `%LOCALAPPDATA%\Programs\BatteryMonitor\app\`
+- `%LOCALAPPDATA%\BatteryMonitor\app\`
+
+配置键名兼容 1.0 的 camelCase（`pollMs` / `lowThreshold` / `autoOpen` / `historyDays`），写出统一为 snake_case；1.0 历史中缺少 `d` 字段的旧记录归入 `mchose`。
 
 ## 卸载
 
-任选一种方式：
+- 开始菜单 → BatteryMonitor → 卸载 BatteryMonitor
+- Windows 设置 → 应用 → 已安装的应用 → BatteryMonitor → 卸载
+- 或直接运行安装目录中的 `Uninstall.exe`
 
-- 开始菜单 → `BatteryMonitor` → 「卸载 BatteryMonitor」
-- `设置 → 应用 → 已安装的应用 → BatteryMonitor → 卸载`
-- 直接运行安装目录里的 `Uninstall.exe`
+卸载会先结束运行中的程序，再删除程序文件、快捷方式与注册表项；默认同时删除配置与历史，卸载向导可勾选「保留电量历史与设置」。
 
-卸载会先停止正在运行的程序，再删除程序文件、开始菜单与桌面快捷方式，并清除「设置 → 应用」里的条目；默认连电量历史一起删除，卸载页可勾选「保留电量历史与设置」。
-
-无人值守安装 / 卸载（脚本用）：
+## 命令行参数
 
 ```bash
-BatteryMonitor-Setup-1.0.20.exe --silent --dir=D:\Programs\BatteryMonitor
-"Uninstall.exe" --silent --keep-data
+# 静默安装 / 卸载
+BatteryMonitor-Setup-2.0.0.exe --silent --dir=D:\Programs\BatteryMonitor
+Uninstall.exe --silent --keep-data
+
+# 强制指定角色
+BatteryMonitor.exe --install | --uninstall
+
+# 守护进程
+BatteryMonitor.exe --open          # 启动并打开主窗口
+BatteryMonitor.exe --no-open       # 仅托盘常驻（开机自启用）
+BatteryMonitor.exe --no-tray       # 不创建托盘（调试）
+BatteryMonitor.exe --card          # 启动后直接弹出卡片
 ```
 
 ## 构建
 
-```bash
-node scripts/build-exe.js 1.0.20      # 参数为版本号
-# 产物:
-#   dist/BatteryMonitor-Setup-1.0.20.exe   安装包（对外发布）
-#   dist/BatteryMonitor.exe                主程序（安装目录内运行的那一个）
+要求：Windows 10/11 x64、Rust 工具链（edition 2021）。源码运行调试：
+
+```powershell
+$env:PATH = "D:\Tools\cargo\bin;$env:PATH"
+$env:CARGO_HOME = "D:\Tools\cargo"
+$env:RUSTUP_HOME = "D:\Tools\rustup"
+
+cargo build --release
+# 产物: target\release\batterymonitor.exe
 ```
 
-发行版用 Node 官方 SEA（Single Executable Application）把 Node 运行时与程序文件打成一个自包含二进制，安装时释放到安装目录（原生模块 koffi / node-hid / 自研托盘组件必须从真实磁盘路径加载，无法直接在内存中运行）。同一份二进制按文件名与运行位置切换角色：从下载目录双击时进入安装向导，安装目录内双击即启动主程序，`Uninstall.exe` 进入卸载向导。
+打包（生成安装包与主程序副本到 `dist\`）：
 
-## 源码运行
-
-```bash
-cd app
-npm install          # koffi + node-hid
-node daemon.js       # 启动服务 + 托盘
-node launch.js       # 或: 已在运行则只打开状态页
+```bat
+scripts\package.bat
+REM dist\BatteryMonitor-Setup-2.0.0.exe
+REM dist\BatteryMonitor.exe
 ```
 
-## 设备探测工具
+> 源码直接运行时，程序目录即 exe 所在目录；没有 `install.json` 且非安装目录内时，双击会进入安装向导。调试守护进程请从安装目录运行，或使用 `--install` / `--uninstall` 显式指定角色。
 
-协议适配/排查用的真机工具：
+## 项目结构
 
-```bash
-node probe.js        # 枚举本机全部 HID 设备
-node atktest.js      # ATK 协议真机探测（逐接口 × 双协议变体，打印原始收发帧）
-node aulatest.js     # AULA/Compx 协议真机探测
+```
+src\
+  main.rs        入口：参数解析、单实例、托盘 / 卡片 / 轮询主循环
+  daemon.rs      状态机：轮询调度、低电判定、历史落库、自适应间隔
+  protocol.rs    HID 协议：迈从（Realtek）、狼蛛（Compx）、ATK/VXE（Nordic）
+  history.rs     历史记录加载、归一化与裁剪
+  types.rs       配置与共享数据结构
+  config.rs      配置读写
+  window.rs      原生主窗口（GDI+ 绘制、走势图、设置交互）
+  hovercard.rs   悬浮电量卡片（分层窗口）
+  tray.rs        托盘图标与右键菜单
+  icontray.rs    托盘动态图标生成（按电量绘制百分比数字）
+  icongen.rs     图标资源路径与程序图标
+  ui.rs          GDI+ 绘制封装（圆角、路径、文本度量）
+  toast.rs       WinRT Toast 通知
+  startup.rs     开机自启（注册表 Run）
+  installer.rs   安装 / 卸载逻辑与命令行角色分发
+  wizard.rs      安装 / 卸载向导窗口
+  logger.rs      运行日志
+assets\          程序图标
+docs\            设计文档与更新日志
+scripts\         打包脚本
 ```
 
-## 协议实现说明
+## 文档
 
-- **MCHOSE（Realtek）**：VID 0x5253（备选 0x3837），usagePage 0xFF01/0xFF0B，SetFeature `[0x11][cmd^0xFF][0xFF填充]`（21 字节），身份命令 0x06，响应含 VID/电量/充电标志；首次写入为热身，需重试
-- **AULA（Compx）**：VID 0x3554 & PID 0xFA09（与 F99 Pro 接收器同方案），厂商接口 usagePage 0xFF02/0x0002，20 字节帧，校验和 = 前 19 字节之和；写会话帧 `13 05 01` 后读推送 `13 0A`：`[6]=电量%`，`[7] bit0x10=充电中`。注意 3554 为 Compx 共用号段，判据必须带 usagePage+usage
-- **ATK / VXE / VGN（Nordic）**：VID 0x373B（VXE/VGN 另用 0x3554，需排除狼蛛 PID 0xFA09）。**接收器没有 Feature Report**，必须写 Output Report 再读 Input Report（早期用 `sendFeatureReport` 导致「接收器在线但无应答」）。两种已知变体：
-  - `Nordic 54L15`：usagePage 0xFF05，64 字节，请求 `08 7D 72 02 00 01 07 01`；应答校验 `0x72` 后第 5 字节 `0x07`，电量在 `0x72` 之后第 6 字节
-  - `Nordic 52840`：usagePage 0xFF02，17 字节，请求 `08 04 00×14 49`（末字节 `(0x55-Σ)&0xFF`）；电量在第 6 字节，第 7 字节非 0 = 有线/充电
-  - 探测顺序：先按 usagePage 精确匹配的接口试 54L15，再试 52840；命中后记住「接口+变体」，后续只走快路径；未命中则 30s 冷却，避免空转
-
-协议细节参考了以下开源项目（仅本地对照研究，未随仓库分发）：
-
-- [2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)（ATK/VXE 双协议实测表：usagePage、帧长、电量偏移）
-- [FerrisPulse 灵脉](https://github.com/Ferris-echo/FerrisPulse)（Beken/ATK 协议）
-- [vigil-watt](https://github.com/evren-oct/vigil-watt)（AULA/迈从插件协议；托盘贴片图标样式亦参考其设计）
-- [offline-mchose](https://github.com/Rapou7/offline-mchose)（迈从 legacy 协议文档）
+- [更新日志](docs/CHANGELOG.md)
+- [2.0 问题修复设计文档](docs/design/2026-12-22-fix-existing-issues.md)
 
 ## 已知限制
 
-- F87 休眠时接收器读不到电量，页面显示「休眠」，按任意键唤醒即恢复
-- 键盘固件电量为分档粗报（90~100% 都可能报 100）
-- ATK 设备休眠时不回帧：状态页会显示「接收器在线但无应答」，动一下鼠标即可；若仍读不到，源码运行 `node atktest.js` 逐接口诊断，把输出发我
+- 键盘 / 鼠标休眠时接收器可能读不到电量，界面显示「离线 / 休眠」，按任意键唤醒后恢复。
+- 部分键盘固件电量为分档粗报（例如 90%~100% 均报 100%）。
+- 迈从接收器首次读取为热身帧，可能需要重试；程序已内置重试逻辑。
+- 仅支持 Windows 10/11 x64。
+
+## 协议参考与致谢
+
+协议细节参考了以下开源项目（仅作研究对照，未随仓库分发其代码）：
+
+- [2.4G-battery-viewer](https://github.com/yszyszysz233/2.4G-battery-viewer)
+- [FerrisPulse 灵脉](https://github.com/Ferris-echo/FerrisPulse)
+- [vigil-watt](https://github.com/evren-oct/vigil-watt)
+- [offline-mchose](https://github.com/Rapou7/offline-mchose)
+
+## 许可
+
+[MIT](LICENSE)

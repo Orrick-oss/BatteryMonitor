@@ -1,20 +1,17 @@
 # 依赖与构建产物
-node_modules/
-*.zip
+/target/
+/dist/
 
-# 个人运行数据(含校准配置/历史记录/日志)
-app/data/
-app/config.json
+# 运行数据（配置、历史、日志、动态图标）
+/data/
+/config.json
+*.log
 
-# 第三方参考源码(版权归属各自作者, 不随本项目分发)
-references/
-
-# 系统文件
+# 临时文件与系统文件
+*.bmp
 Thumbs.db
 Desktop.ini
-dist/
 
-build/
-
-# 单文件构建产物(用 scripts/build-exe.js 生成)
-/BatteryMonitor.exe
+# 编辑器
+.idea/
+.vscode/
